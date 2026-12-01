@@ -316,3 +316,52 @@ def daily_rows(
             }
         )
     return rows
+
+
+def monthly_rows(
+    changes: dict[date, float],
+    history: list[PricePeriod],
+    *,
+    today: date,
+    today_m3: float,
+    factor: float,
+    ieh: float,
+    rental_day: float,
+    vat: float,
+    months: int = 12,
+) -> list[dict[str, Any]]:
+    """Use and approximate cost per month, newest first.
+
+    ``changes`` maps the first day of each month to its use. The current month
+    is taken live and counts the days so far. Each month is priced with the TUR
+    price in force on its first day (prices change on the first of a month).
+    """
+    first = today.replace(day=1)
+    values = dict(changes)
+    values[first] = today_m3
+    rows: list[dict[str, Any]] = []
+    year, month = first.year, first.month
+    for _ in range(months):
+        start = date(year, month, 1)
+        if start in values:
+            nxt = date(year + (month == 12), month % 12 + 1, 1)
+            days = (today - start).days + 1 if start == first else (nxt - start).days
+            m3 = round(values[start], 3)
+            cost = None
+            if history:
+                price = price_on(history, start)
+                cost = money(
+                    m3 * price_per_m3(price.variable, ieh, factor, vat)
+                    + fixed_per_day_taxed(price.fixed_month, rental_day, vat) * days
+                )
+            rows.append(
+                {
+                    "mes": start.strftime("%Y-%m"),
+                    "dias": days,
+                    "m3": m3,
+                    "kwh": round(m3 * factor, 1),
+                    "coste": cost,
+                }
+            )
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    return rows

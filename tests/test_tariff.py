@@ -175,5 +175,49 @@ class DailyRowsTest(unittest.TestCase):
         self.assertEqual(len(self._rows(history=[])), 4)
 
 
+class MonthlyRowsTest(unittest.TestCase):
+    HISTORY = DailyRowsTest.HISTORY
+
+    def _rows(self, history=None, months=12):
+        return tariff.monthly_rows(
+            {date(2026, 8, 1): 3.0, date(2026, 9, 1): 4.0, date(2026, 10, 1): 9.0, date(2026, 12, 1): 99.0},
+            self.HISTORY if history is None else history,
+            today=date(2026, 10, 21),
+            today_m3=5.0,
+            factor=10.318,
+            ieh=0.00234,
+            rental_day=0.019068,
+            vat=21,
+            months=months,
+        )
+
+    def test_newest_first_current_month_is_live(self):
+        rows = self._rows()
+        self.assertEqual([r["mes"] for r in rows], ["2026-10", "2026-09", "2026-08"])
+        self.assertEqual(rows[0]["m3"], 5.0)
+        self.assertEqual(rows[0]["dias"], 21)
+        self.assertEqual(rows[1]["dias"], 30)
+        self.assertEqual(rows[1]["kwh"], 41.3)
+
+    def test_month_priced_with_its_own_price_and_days(self):
+        rows = {r["mes"]: r["coste"] for r in self._rows()}
+        old, new = self.HISTORY
+        expect = tariff.money(
+            4.0 * tariff.price_per_m3(old.variable, 0.00234, 10.318, 21)
+            + tariff.fixed_per_day_taxed(old.fixed_month, 0.019068, 21) * 30
+        )
+        self.assertEqual(rows["2026-09"], expect)
+        self.assertNotEqual(rows["2026-10"], rows["2026-09"])
+
+    def test_limit_year_wrap_and_no_prices(self):
+        self.assertEqual(len(self._rows(months=2)), 2)
+        rows = tariff.monthly_rows(
+            {date(2025, 12, 1): 1.0, date(2026, 1, 1): 2.0}, [], today=date(2026, 1, 15), today_m3=2.0,
+            factor=10.0, ieh=0.0, rental_day=0.0, vat=21, months=3,
+        )
+        self.assertEqual([r["mes"] for r in rows], ["2026-01", "2025-12"])
+        self.assertTrue(all(r["coste"] is None for r in rows))
+
+
 if __name__ == "__main__":
     unittest.main()

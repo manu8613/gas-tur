@@ -107,6 +107,14 @@ SENSORS: tuple[GasTurSensorDescription, ...] = (
         attr_fn=lambda m: {"dias": m.daily},
     ),
     GasTurSensorDescription(
+        key="consumo_mes_anterior",
+        device_class=SensorDeviceClass.GAS,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        suggested_display_precision=2,
+        value_fn=lambda m: m.m3_last_month,
+        attr_fn=lambda m: {"meses": m.monthly},
+    ),
+    GasTurSensorDescription(
         key="consumo_factura",
         device_class=SensorDeviceClass.GAS,
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
@@ -209,7 +217,7 @@ class GasTurSensor(GasTurEntity, SensorEntity):
     """A Gas TUR sensor."""
 
     entity_description: GasTurSensorDescription
-    _unrecorded_attributes = frozenset({"historial", "proxima_revision", "lineas", "dias"})
+    _unrecorded_attributes = frozenset({"historial", "proxima_revision", "lineas", "dias", "meses"})
 
     def __init__(self, manager: GasTurManager, description: GasTurSensorDescription) -> None:
         super().__init__(manager, description.key)
