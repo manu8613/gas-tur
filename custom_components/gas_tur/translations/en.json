@@ -95,6 +95,12 @@
       "consumo_mes": {
         "name": "Gas this month"
       },
+      "consumo_ayer": {
+        "name": "Gas yesterday"
+      },
+      "consumo_mes_anterior": {
+        "name": "Gas last month"
+      },
       "consumo_factura": {
         "name": "Gas since last bill"
       },

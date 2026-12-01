@@ -272,3 +272,96 @@ def price_per_m3(variable: float, ieh: float, factor: float, vat: float) -> floa
 def fixed_per_day_taxed(fixed_month: float, rental_day: float, vat: float) -> float:
     """Fixed cost of one day (fixed term + meter rental) with VAT."""
     return round((daily_fixed(fixed_month) + rental_day) * (1 + vat / 100), 6)
+
+
+def daily_rows(
+    changes: dict[date, float],
+    history: list[PricePeriod],
+    *,
+    today: date,
+    today_m3: float,
+    factor: float,
+    ieh: float,
+    rental_day: float,
+    vat: float,
+    days: int = 30,
+) -> list[dict[str, Any]]:
+    """Use and approximate cost per day, newest first.
+
+    ``changes`` is the use per day known from the statistics; today's value is
+    always taken live. Each day is priced with the TUR price in force that day.
+    """
+    values = dict(changes)
+    values[today] = today_m3
+    rows: list[dict[str, Any]] = []
+    for offset in range(days):
+        day = today - timedelta(days=offset)
+        if day not in values:
+            continue
+        m3 = round(values[day], 3)
+        cost = None
+        if history:
+            price = price_on(history, day)
+            cost = money(
+                m3 * price_per_m3(price.variable, ieh, factor, vat)
+                + fixed_per_day_taxed(price.fixed_month, rental_day, vat)
+            )
+        rows.append(
+            {
+                "fecha": day.isoformat(),
+                "dia_semana": day.weekday(),
+                "m3": m3,
+                "kwh": round(m3 * factor, 1),
+                "coste": cost,
+            }
+        )
+    return rows
+
+
+def monthly_rows(
+    changes: dict[date, float],
+    history: list[PricePeriod],
+    *,
+    today: date,
+    today_m3: float,
+    factor: float,
+    ieh: float,
+    rental_day: float,
+    vat: float,
+    months: int = 12,
+) -> list[dict[str, Any]]:
+    """Use and approximate cost per month, newest first.
+
+    ``changes`` maps the first day of each month to its use. The current month
+    is taken live and counts the days so far. Each month is priced with the TUR
+    price in force on its first day (prices change on the first of a month).
+    """
+    first = today.replace(day=1)
+    values = dict(changes)
+    values[first] = today_m3
+    rows: list[dict[str, Any]] = []
+    year, month = first.year, first.month
+    for _ in range(months):
+        start = date(year, month, 1)
+        if start in values:
+            nxt = date(year + (month == 12), month % 12 + 1, 1)
+            days = (today - start).days + 1 if start == first else (nxt - start).days
+            m3 = round(values[start], 3)
+            cost = None
+            if history:
+                price = price_on(history, start)
+                cost = money(
+                    m3 * price_per_m3(price.variable, ieh, factor, vat)
+                    + fixed_per_day_taxed(price.fixed_month, rental_day, vat) * days
+                )
+            rows.append(
+                {
+                    "mes": start.strftime("%Y-%m"),
+                    "dias": days,
+                    "m3": m3,
+                    "kwh": round(m3 * factor, 1),
+                    "coste": cost,
+                }
+            )
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    return rows

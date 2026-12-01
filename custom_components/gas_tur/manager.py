@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import logging
 from typing import Any
 
@@ -36,6 +36,7 @@ from .const import (
     CONF_PULSE_ENTITY,
     CONF_RENTAL,
     CONF_TARIFF,
+    DAILY_DAYS,
     DEFAULT_DEBOUNCE,
     DEFAULT_FACTOR,
     DEFAULT_IEH,
@@ -54,6 +55,7 @@ from .const import (
     KEY_RENTAL,
     KEY_VAT,
     MAX_FLOW,
+    MONTHLY_MONTHS,
     PRICE_REFRESH,
     STORAGE_VERSION,
     TARIFF_URLS,
@@ -64,10 +66,12 @@ from .tariff import (
     PricePeriod,
     add_price,
     compute_bill,
+    daily_rows,
     derive_ieh,
     effective_date,
     fixed_per_day_taxed,
     money,
+    monthly_rows,
     parse_prices,
     price_on,
     price_per_m3,
@@ -106,6 +110,8 @@ class GasTurManager(DataUpdateCoordinator[None]):
         self.price_checked: datetime | None = None
         self.price_error: str | None = None
         self.settings: dict[str, Any] = {}
+        self.daily: list[dict[str, Any]] = []
+        self.monthly: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------ options
     def _opt(self, key: str, default: Any) -> Any:
@@ -203,6 +209,10 @@ class GasTurManager(DataUpdateCoordinator[None]):
         entry.async_on_unload(
             async_track_time_change(self.hass, self._midnight, hour=0, minute=0, second=1)
         )
+        # The statistics of the last hour are compiled a few minutes after it ends.
+        entry.async_on_unload(
+            async_track_time_change(self.hass, self.async_refresh_history, minute=6, second=0)
+        )
         self._rollover()
 
     async def async_sync_periods(self, _hass: HomeAssistant | None = None) -> None:
@@ -249,6 +259,75 @@ class GasTurManager(DataUpdateCoordinator[None]):
             )
             self._save()
             self.async_update_listeners()
+
+    async def async_refresh_history(self, _when: Any = None) -> None:
+        """Rebuild the per-day and per-month tables from the recorder statistics."""
+        if "recorder" not in self.hass.config.components:
+            return
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{self.config_entry.entry_id}_lectura"
+        )
+        if entity_id is None:
+            return
+        now = dt_util.now()
+        today = now.date()
+        day0 = dt_util.start_of_local_day(now)
+        month0 = dt_util.start_of_local_day(now.replace(day=1))
+        for _ in range(MONTHLY_MONTHS - 1):
+            month0 = dt_util.start_of_local_day((month0 - timedelta(days=1)).replace(day=1))
+        try:
+            by_day = await self._period_changes(
+                entity_id, day0 - timedelta(days=DAILY_DAYS - 1), "day"
+            )
+            by_month = await self._period_changes(entity_id, month0, "month")
+        except Exception as err:  # noqa: BLE001 - statistics are optional
+            _LOGGER.debug("No se pudo leer el consumo histórico de %s: %s", entity_id, err)
+            return
+        common = {
+            "today": today,
+            "today_m3": self.m3_today,
+            "factor": self.factor,
+            "ieh": self.ieh,
+            "rental_day": self.rental,
+            "vat": self.vat,
+        }
+        self.daily = daily_rows(by_day, self.prices, days=DAILY_DAYS, **common)
+        self.monthly = monthly_rows(
+            {d.replace(day=1): v for d, v in by_month.items()},
+            self.prices,
+            **{**common, "today_m3": self.m3_month},
+            months=MONTHLY_MONTHS,
+        )
+        self.async_update_listeners()
+
+    async def _period_changes(self, entity_id: str, start: datetime, period: str) -> dict[date, float]:
+        """Use per local day/month (keyed by its first day) from the statistics."""
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import statistics_during_period
+
+        result = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass, start, None, {entity_id}, period, None, {"change"},
+        )
+        changes: dict[date, float] = {}
+        for row in result.get(entity_id, []):
+            change, begin = row.get("change"), row.get("start")
+            if change is None or begin is None or not 0 <= change < 100_000:
+                continue
+            if isinstance(begin, (int, float)):
+                begin = dt_util.utc_from_timestamp(begin)
+            changes[dt_util.as_local(begin).date()] = change
+        return changes
+
+    @property
+    def m3_yesterday(self) -> float | None:
+        day = (dt_util.now().date() - timedelta(days=1)).isoformat()
+        return next((r["m3"] for r in self.daily if r["fecha"] == day), None)
+
+    @property
+    def m3_last_month(self) -> float | None:
+        last = (dt_util.now().date().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        return next((r["m3"] for r in self.monthly if r["mes"] == last), None)
 
     # ------------------------------------------------------------------ pulses
     @callback

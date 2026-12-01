@@ -12,6 +12,8 @@ ENTITY_KEYS: dict[str, str] = {
     "lectura": "sensor",
     "consumo_hoy": "sensor",
     "consumo_mes": "sensor",
+    "consumo_ayer": "sensor",
+    "consumo_mes_anterior": "sensor",
     "consumo_factura": "sensor",
     "caudal": "sensor",
     "ultimo_pulso": "sensor",
@@ -112,6 +114,40 @@ _PRICES = _MACROS + """{%- set p = '@precio_kwh' -%}
 {%- endif %}
 
 <ha-icon icon="mdi:calendar-clock"></ha-icon> Próxima revisión: **{{ fecha(state_attr(p, 'proxima_revision')) }}**
+"""
+
+_DAILY = _MACROS + """{%- set dias = state_attr('@consumo_ayer', 'dias') or [] -%}
+{%- if dias -%}
+{%- set coste = dias | map(attribute='coste') | select('number') | sum -%}
+| Día | m³ | kWh | Coste |
+|:--|--:|--:|--:|
+{%- for d in dias %}
+| {{ ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'][d.dia_semana] }} {{ d.fecha[8:10] ~ '/' ~ d.fecha[5:7] }}{% if loop.first %} (hoy){% endif %} | {{ n(d.m3) }} | {{ n(d.kwh, 1) }} | {{ n(d.coste) ~ ' €' if d.coste is not none else '—' }} |
+{%- endfor %}
+| **Total {{ dias | count }} días** | **{{ n(dias | sum(attribute='m3')) }}** | **{{ n(dias | sum(attribute='kwh'), 1) }}** | **{{ n(coste) }} €** |
+| Media diaria | {{ n(dias | sum(attribute='m3') / dias | count) }} | {{ n(dias | sum(attribute='kwh') / dias | count, 1) }} | {{ n(coste / dias | count) }} € |
+
+<sub>Coste aproximado de cada día: consumo al precio TUR de ese día más el fijo diario. Hoy se actualiza en vivo; los días anteriores salen de las estadísticas.</sub>
+{%- else -%}
+Aún no hay estadísticas del contador para mostrar los días.
+{%- endif %}
+"""
+
+_MONTHLY = _MACROS + """{%- set meses = state_attr('@consumo_mes_anterior', 'meses') or [] -%}
+{%- if meses -%}
+{%- set coste = meses | map(attribute='coste') | select('number') | sum -%}
+{%- set nombres = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'] -%}
+| Mes | m³ | kWh | Coste |
+|:--|--:|--:|--:|
+{%- for m in meses %}
+| {{ nombres[m.mes[5:7] | int - 1] }} {{ m.mes[0:4] }}{% if loop.first %} (en curso){% endif %} | {{ n(m.m3) }} | {{ n(m.kwh, 1) }} | {{ n(m.coste) ~ ' €' if m.coste is not none else '—' }} |
+{%- endfor %}
+| **Total {{ meses | count }} meses** | **{{ n(meses | sum(attribute='m3')) }}** | **{{ n(meses | sum(attribute='kwh'), 1) }}** | **{{ n(coste) }} €** |
+
+<sub>Coste aproximado: consumo al precio TUR de cada mes más el fijo de los días del mes. El mes en curso cuenta solo los días transcurridos.</sub>
+{%- else -%}
+Aún no hay estadísticas del contador para mostrar los meses.
+{%- endif %}
 """
 
 _GRADIENT = {
@@ -315,6 +351,7 @@ def build_panel(ids: dict[str, str], title: str) -> dict[str, Any]:
                     _chart_cost_series("day", "1"),
                 ],
             },
+            {"type": "markdown", "title": "Consumo por días", "grid_options": {"columns": "full"}, "content": _DAILY},
             {
                 "type": "custom:apexcharts-card",
                 "grid_options": {"columns": 6},
@@ -353,6 +390,7 @@ def build_panel(ids: dict[str, str], title: str) -> dict[str, Any]:
                     }
                 ],
             },
+            {"type": "markdown", "title": "Consumo por meses", "grid_options": {"columns": "full"}, "content": _MONTHLY},
             {
                 "type": "custom:apexcharts-card",
                 "grid_options": {"columns": "full"},
