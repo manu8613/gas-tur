@@ -131,6 +131,9 @@
       "factura": {
         "name": "Factura en curso"
       },
+      "ultima_factura": {
+        "name": "Última factura cerrada"
+      },
       "prevision_factura": {
         "name": "Previsión de factura"
       },
@@ -176,6 +179,12 @@
     },
     "several_entries": {
       "message": "Hay varios contadores de gas: elige uno con config_entry_id."
+    },
+    "bad_bill": {
+      "message": "La fecha «hasta» debe ser posterior a «desde» y la lectura final no puede ser menor que la inicial."
+    },
+    "no_bill": {
+      "message": "No hay ninguna factura cerrada con esa fecha."
     }
   },
   "services": {
@@ -198,6 +207,58 @@
         "factor_conversion": {
           "name": "Factor de conversión",
           "description": "kWh por m³ de la factura."
+        },
+        "importe": {
+          "name": "Importe de la factura",
+          "description": "Total real de la factura que cierras (opcional), para compararlo con la estimación."
+        }
+      }
+    },
+    "registrar_factura": {
+      "name": "Registrar factura",
+      "description": "Añade al histórico una factura antigua o corrige una ya cerrada (se identifica por la fecha «hasta»).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Contador",
+          "description": "Solo si tienes varios contadores."
+        },
+        "desde": {
+          "name": "Desde",
+          "description": "Fecha de la lectura anterior de la factura."
+        },
+        "hasta": {
+          "name": "Hasta",
+          "description": "Fecha de la lectura actual de la factura."
+        },
+        "lectura_desde": {
+          "name": "Lectura anterior",
+          "description": "'Lectura anterior' en m³."
+        },
+        "lectura_hasta": {
+          "name": "Lectura actual",
+          "description": "'Lectura actual' en m³."
+        },
+        "factor_conversion": {
+          "name": "Factor de conversión",
+          "description": "kWh por m³ de esa factura. Si no lo pones, se usa el actual."
+        },
+        "importe": {
+          "name": "Importe",
+          "description": "Total real de la factura (opcional)."
+        }
+      }
+    },
+    "borrar_factura": {
+      "name": "Borrar factura",
+      "description": "Quita una factura del histórico.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Contador",
+          "description": "Solo si tienes varios contadores."
+        },
+        "hasta": {
+          "name": "Hasta",
+          "description": "Fecha «hasta» de la factura que quieres borrar."
         }
       }
     },

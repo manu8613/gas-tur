@@ -454,3 +454,128 @@ async def test_periods_from_statistics(hass: HomeAssistant, prices, freezer) -> 
     # The pulses keep adding on top.
     await pulse(hass, freezer)
     assert state(hass, entry, "consumo_hoy").state == "1.43"
+
+
+async def test_bill_history_from_dashboard(hass: HomeAssistant, prices, freezer, hass_storage) -> None:
+    """Closing the bill from the dashboard (date, then reading) keeps it in the history."""
+    freezer.move_to("2026-12-16 12:00:00+01:00")
+    entry = make_entry()
+    await setup(hass, entry)
+    await hass.services.async_call(
+        "date", "set_value",
+        {"entity_id": eid(hass, entry, "fecha_factura", "date"), "date": "2026-12-16"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "number", "set_value",
+        {"entity_id": eid(hass, entry, "lectura_factura", "number"), "value": 22950},
+        blocking=True,
+    )
+    last = state(hass, entry, "ultima_factura")
+    rows = last.attributes["facturas"]
+    assert len(rows) == 1
+    assert rows[0]["desde"] == "2026-10-21" and rows[0]["hasta"] == "2026-12-16"
+    assert (rows[0]["dias"], rows[0]["m3"]) == (56, 136)
+    assert float(last.state) == rows[0]["estimado"]
+    assert state(hass, entry, "factura").attributes["dias"] == 0
+
+    # Survives a restart.
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["bills"]) == 1
+
+
+async def test_bill_history_actions(hass: HomeAssistant, prices, freezer) -> None:
+    from homeassistant.exceptions import ServiceValidationError
+
+    freezer.move_to("2026-12-16 12:00:00+01:00")
+    entry = make_entry()
+    await setup(hass, entry)
+    await hass.services.async_call(
+        DOMAIN, "nueva_factura",
+        {"fecha": "2026-12-16", "lectura": 22950, "factor_conversion": 10.5, "importe": 98.1},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        DOMAIN, "registrar_factura",
+        {"desde": "2026-08-24", "hasta": "2026-10-21", "lectura_desde": 22777,
+         "lectura_hasta": 22814, "factor_conversion": 10.318, "importe": 41.77},
+        blocking=True,
+    )
+    last = state(hass, entry, "ultima_factura")
+    assert last.state == "98.1"
+    rows = last.attributes["facturas"]
+    assert [r["hasta"] for r in rows] == ["2026-12-16", "2026-10-21"]
+    assert rows[0]["factor"] == 10.5 and rows[0]["importe"] == 98.1
+    assert rows[1]["kwh"] == 382
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "registrar_factura",
+            {"desde": "2026-10-21", "hasta": "2026-10-01", "lectura_desde": 1, "lectura_hasta": 2},
+            blocking=True,
+        )
+    await hass.services.async_call(DOMAIN, "borrar_factura", {"hasta": "2026-10-21"}, blocking=True)
+    assert len(state(hass, entry, "ultima_factura").attributes["facturas"]) == 1
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "borrar_factura", {"hasta": "2026-10-21"}, blocking=True)
+
+
+async def test_bill_history_recovered_from_recorder(hass: HomeAssistant, prices, freezer, hass_storage) -> None:
+    """A bill closed with an older version is rebuilt from the entity history."""
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from homeassistant.core import State
+
+    from custom_components.gas_tur.manager import replay_bill_history
+
+    t0 = datetime(2026, 12, 1, tzinfo=dt_util.UTC)
+    t1 = datetime(2026, 12, 16, 10, 0, tzinfo=dt_util.UTC)
+    events = [
+        (t0, "date", "2026-10-21"),
+        (t0, "reading", "22814.0"),
+        (t0, "factor", "10.318"),
+        (t1, "reading", "22950.0"),  # reading first...
+        (t1 + timedelta(minutes=1), "date", "2026-12-16"),  # ...then the date
+        (t1 + timedelta(minutes=2), "factor", "10.5"),
+    ]
+    records = replay_bill_history(events, 10.0)
+    assert len(records) == 1
+    assert records[0]["lectura_desde"] == 22814.0 and records[0]["lectura_hasta"] == 22950.0
+    assert records[0]["factor"] == 10.5
+
+    freezer.move_to("2026-12-16 12:00:00+01:00")
+    entry = make_entry(bill_date="2026-12-16", bill_reading=22950)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1,
+        "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {
+            "reading": 22955.0,
+            "settings": {
+                "factor": 10.5, "ieh": 0.00234, "rental": 0.019068, "vat": 21.0,
+                "bill_reading": 22950.0, "bill_date": "2026-12-16",
+            },
+        },
+    }
+    recorder = SimpleNamespace(async_add_executor_job=hass.async_add_executor_job)
+
+    def fake(hass_, start, end, entity_id):
+        kind = "date" if entity_id.startswith("date.") else (
+            "factor" if "factor" in entity_id else "reading"
+        )
+        return {entity_id: [State(entity_id, v, last_changed=w) for w, k, v in events if k == kind]}
+
+    hass.config.components.add("recorder")
+    with (
+        patch("homeassistant.components.recorder.history.state_changes_during_period", side_effect=fake),
+        patch("homeassistant.components.recorder.get_instance", return_value=recorder),
+    ):
+        await setup(hass, entry)
+        await entry.runtime_data.async_backfill_bills()
+        await hass.async_block_till_done()
+        # Only once.
+        await entry.runtime_data.async_backfill_bills()
+    hass.config.components.remove("recorder")
+    rows = state(hass, entry, "ultima_factura").attributes["facturas"]
+    assert [(r["desde"], r["hasta"], r["m3"]) for r in rows] == [("2026-10-21", "2026-12-16", 136)]

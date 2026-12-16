@@ -365,3 +365,57 @@ def monthly_rows(
             )
         year, month = (year - 1, 12) if month == 1 else (year, month - 1)
     return rows
+
+
+def bill_history_rows(
+    records: list[dict[str, Any]],
+    history: list[PricePeriod],
+    *,
+    ieh: float,
+    rental_day: float,
+    vat: float,
+) -> list[dict[str, Any]]:
+    """Closed bills, newest first, each one estimated like the live bill.
+
+    ``importe`` is the real amount of the bill when the user typed it; the
+    difference against the estimate shows how well the estimate works.
+    """
+    rows: list[dict[str, Any]] = []
+    for record in sorted(records, key=lambda r: r["hasta"], reverse=True):
+        start = date.fromisoformat(record["desde"])
+        end = date.fromisoformat(record["hasta"])
+        factor = float(record["factor"])
+        days = max((end - start).days, 0)
+        m3 = max(int(record["lectura_hasta"]) - int(record["lectura_desde"]), 0)
+        estimate = None
+        if history and days:
+            estimate = compute_bill(
+                last_reading_date=start,
+                last_reading=record["lectura_desde"],
+                end_date=end,
+                current_reading=record["lectura_hasta"],
+                factor=factor,
+                history=history,
+                ieh=ieh,
+                rental_day=rental_day,
+                vat=vat,
+            ).total
+        amount = record.get("importe")
+        final = amount if amount is not None else estimate
+        rows.append(
+            {
+                "desde": record["desde"],
+                "hasta": record["hasta"],
+                "dias": days,
+                "lectura_desde": record["lectura_desde"],
+                "lectura_hasta": record["lectura_hasta"],
+                "m3": m3,
+                "kwh": round_int(m3 * factor),
+                "factor": factor,
+                "estimado": estimate,
+                "importe": amount,
+                "diferencia": money(amount - estimate) if amount is not None and estimate is not None else None,
+                "coste_dia": money(final / days) if final is not None and days else None,
+            }
+        )
+    return rows

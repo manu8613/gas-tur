@@ -183,6 +183,14 @@ SENSORS: tuple[GasTurSensorDescription, ...] = (
         attr_fn=_bill_attrs,
     ),
     GasTurSensorDescription(
+        key="ultima_factura",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=EUR,
+        suggested_display_precision=2,
+        value_fn=lambda m: m.last_bill_amount,
+        attr_fn=lambda m: {"facturas": m.bill_history},
+    ),
+    GasTurSensorDescription(
         key="prevision_factura",
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement=EUR,

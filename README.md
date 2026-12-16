@@ -80,7 +80,32 @@ data:
   fecha: "2026-10-21"
   lectura: 22814
   factor_conversion: 10.318
+  importe: 41.77  # opcional: total real, para compararlo con la estimación
 ```
+
+### Histórico de facturas
+
+Cada factura que cierras se guarda: periodo, días, m³, kWh, importe estimado (calculado como la
+factura) y, si lo pones, el importe real. Sale en la tabla **Histórico de facturas** del panel y en
+el atributo `facturas` del sensor **Última factura cerrada**. Da igual el orden en que pongas la
+fecha y la lectura en el panel: los cambios hechos seguidos cuentan como un solo cierre, y si
+corriges la lectura después, se corrige también la factura cerrada.
+
+Las facturas antiguas se añaden (o se corrigen) con `gas_tur.registrar_factura`:
+
+```yaml
+action: gas_tur.registrar_factura
+data:
+  desde: "2026-08-24"
+  hasta: "2026-10-21"
+  lectura_desde: 22777
+  lectura_hasta: 22814
+  factor_conversion: 10.318
+  importe: 41.77
+```
+
+Al actualizar desde una versión anterior, la factura que hubieras cerrado en los últimos días se
+recupera sola del historial de Home Assistant (lo que guarde el recorder).
 
 ## Entidades
 
@@ -95,6 +120,7 @@ data:
 | Coste fijo diario | Término fijo + alquiler con IVA. |
 | Coste hoy / este mes (€) | Consumo × precio + parte fija. |
 | Factura en curso (€) | Total hasta hoy; las líneas de la factura van en los atributos. |
+| Última factura cerrada (€) | Importe real (o estimado) de la última factura cerrada; el histórico va en el atributo `facturas`. |
 | Previsión de factura (€) | A este ritmo, para un periodo completo (61 días por defecto). |
 | Estado de los precios | `ok`, `error`, `manual` o `pendiente`. |
 | Números editables | Factor de conversión, lectura de la factura, impuesto de hidrocarburos, alquiler, IVA y ajuste de la lectura. |
@@ -104,7 +130,9 @@ data:
 
 | Acción | Qué hace |
 |---|---|
-| `gas_tur.nueva_factura` | Empieza un periodo con la fecha, lectura y factor de la última factura. |
+| `gas_tur.nueva_factura` | Cierra la factura: empieza un periodo con la fecha, lectura y factor de la última factura y la guarda en el histórico (con su importe real, opcional). |
+| `gas_tur.registrar_factura` | Añade al histórico una factura antigua o corrige una cerrada (por su fecha «hasta»). |
+| `gas_tur.borrar_factura` | Quita una factura del histórico. |
 | `gas_tur.ajustar_lectura` | Pone la lectura que marca el contador sin tocar el consumo de hoy ni del mes. |
 | `gas_tur.establecer_precio` | Añade o corrige un precio TUR desde una fecha (sin impuestos). |
 | `gas_tur.actualizar_precios` | Lee los precios ahora. |

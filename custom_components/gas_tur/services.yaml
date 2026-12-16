@@ -25,6 +25,72 @@ nueva_factura:
           step: 0.001
           mode: box
           unit_of_measurement: "kWh/m³"
+    importe:
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+registrar_factura:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: gas_tur
+    desde:
+      required: true
+      selector:
+        date:
+    hasta:
+      required: true
+      selector:
+        date:
+    lectura_desde:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 9999999
+          step: 0.01
+          mode: box
+          unit_of_measurement: "m³"
+    lectura_hasta:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 9999999
+          step: 0.01
+          mode: box
+          unit_of_measurement: "m³"
+    factor_conversion:
+      selector:
+        number:
+          min: 5
+          max: 15
+          step: 0.001
+          mode: box
+          unit_of_measurement: "kWh/m³"
+    importe:
+      selector:
+        number:
+          min: 0
+          max: 100000
+          step: 0.01
+          mode: box
+          unit_of_measurement: "€"
+borrar_factura:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: gas_tur
+    hasta:
+      required: true
+      selector:
+        date:
 ajustar_lectura:
   fields:
     config_entry_id:
