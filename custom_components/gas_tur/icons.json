@@ -16,6 +16,7 @@
       "coste_hoy": {"default": "mdi:cash"},
       "coste_mes": {"default": "mdi:cash-multiple"},
       "factura": {"default": "mdi:receipt-text"},
+      "ultima_factura": {"default": "mdi:receipt-text-clock-outline"},
       "prevision_factura": {"default": "mdi:crystal-ball"},
       "estado_precios": {
         "default": "mdi:check-circle",
@@ -36,6 +37,8 @@
   },
   "services": {
     "nueva_factura": {"service": "mdi:receipt-text-check"},
+    "registrar_factura": {"service": "mdi:receipt-text-plus"},
+    "borrar_factura": {"service": "mdi:receipt-text-remove"},
     "ajustar_lectura": {"service": "mdi:pencil"},
     "establecer_precio": {"service": "mdi:tag-plus"},
     "actualizar_precios": {"service": "mdi:refresh"},

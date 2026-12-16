@@ -25,6 +25,7 @@ ENTITY_KEYS: dict[str, str] = {
     "coste_mes": "sensor",
     "factura": "sensor",
     "prevision_factura": "sensor",
+    "ultima_factura": "sensor",
     "estado_precios": "sensor",
     "factor_conversion": "number",
     "lectura_factura": "number",
@@ -74,6 +75,30 @@ Desde el **{{ fecha(state_attr(f, 'fecha_lectura_anterior')) }}** · {{ state_at
 Factura recién cerrada el **{{ fecha(state_attr(f, 'fecha_lectura_anterior')) }}**. Mañana empieza a contar.
 {%- else -%}
 Esperando los precios TUR.
+{%- endif %}
+"""
+
+_BILLS = _MACROS + """{%- set facturas = state_attr('@ultima_factura', 'facturas') or [] -%}
+{%- if facturas -%}
+{%- set reales = facturas | selectattr('importe', 'number') | list -%}
+| Periodo | Días | m³ | kWh | Estimada | Real |
+|:--|--:|--:|--:|--:|--:|
+{%- for f in facturas %}
+| {{ fecha(f.desde) }} – {{ fecha(f.hasta) }} | {{ f.dias }} | {{ f.m3 }} | {{ f.kwh }} | {{ n(f.estimado) ~ ' €' if f.estimado is not none else '—' }} | {{ ('**' ~ n(f.importe) ~ ' €**') if f.importe is not none else '—' }} |
+{%- endfor %}
+{%- set total = namespace(v=0) -%}
+{%- for f in facturas -%}
+{%- set total.v = total.v + (f.importe if f.importe is not none else (f.estimado or 0)) -%}
+{%- endfor %}
+| **Total {{ facturas | count }} facturas** | **{{ facturas | sum(attribute='dias') }}** | **{{ facturas | sum(attribute='m3') }}** | **{{ facturas | sum(attribute='kwh') }}** | | **{{ n(total.v) }} €** |
+
+{% set dias = facturas | sum(attribute='dias') -%}
+{%- if dias %}Media: **{{ n(total.v / dias) }} €/día** · {{ n(total.v / dias * 30.4) }} €/mes{% endif %}
+{%- if reales %} · desvío de la estimación: {{ n(reales | sum(attribute='diferencia')) }} € en {{ reales | count }} factura{{ 's' if reales | count > 1 else '' }}{% endif %}
+
+<sub>Cada vez que cierras una factura queda aquí. Estimada: calculada como la factura con los precios TUR de cada día. Real: el importe que pusiste al cerrarla (acción «Cerrar factura» o «Registrar factura»). El total usa el real si lo hay.</sub>
+{%- else -%}
+Aún no has cerrado ninguna factura. Al cerrar la próxima (fecha y lectura de la factura) aparecerá aquí; las antiguas se pueden añadir con la acción «Registrar factura».
 {%- endif %}
 """
 
@@ -295,6 +320,7 @@ def build_panel(ids: dict[str, str], title: str) -> dict[str, Any]:
                     ],
                 },
             },
+            {"type": "markdown", "title": "Histórico de facturas", "content": _BILLS},
         ],
     }
 

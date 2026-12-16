@@ -131,6 +131,9 @@
       "factura": {
         "name": "Current bill"
       },
+      "ultima_factura": {
+        "name": "Last closed bill"
+      },
       "prevision_factura": {
         "name": "Bill forecast"
       },
@@ -176,6 +179,12 @@
     },
     "several_entries": {
       "message": "There are several gas meters: choose one with config_entry_id."
+    },
+    "bad_bill": {
+      "message": "The end date must be after the start date and the end reading cannot be lower than the start reading."
+    },
+    "no_bill": {
+      "message": "There is no closed bill with that date."
     }
   },
   "services": {
@@ -198,6 +207,58 @@
         "factor_conversion": {
           "name": "Conversion factor",
           "description": "kWh per m³ on the bill."
+        },
+        "importe": {
+          "name": "Bill amount",
+          "description": "Real total of the bill you are closing (optional), to compare it with the estimate."
+        }
+      }
+    },
+    "registrar_factura": {
+      "name": "Register bill",
+      "description": "Adds an old bill to the history or corrects a closed one (identified by its end date).",
+      "fields": {
+        "config_entry_id": {
+          "name": "Meter",
+          "description": "Only if you have several meters."
+        },
+        "desde": {
+          "name": "From",
+          "description": "Date of the previous reading on the bill."
+        },
+        "hasta": {
+          "name": "To",
+          "description": "Date of the current reading on the bill."
+        },
+        "lectura_desde": {
+          "name": "Previous reading",
+          "description": "'Previous reading' in m³."
+        },
+        "lectura_hasta": {
+          "name": "Current reading",
+          "description": "'Current reading' in m³."
+        },
+        "factor_conversion": {
+          "name": "Conversion factor",
+          "description": "kWh per m³ on that bill. If empty, the current one is used."
+        },
+        "importe": {
+          "name": "Amount",
+          "description": "Real total of the bill (optional)."
+        }
+      }
+    },
+    "borrar_factura": {
+      "name": "Delete bill",
+      "description": "Removes a bill from the history.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Meter",
+          "description": "Only if you have several meters."
+        },
+        "hasta": {
+          "name": "To",
+          "description": "End date of the bill to delete."
         }
       }
     },

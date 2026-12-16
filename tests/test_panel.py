@@ -75,6 +75,17 @@ def _states(bill_attrs):
             },
         ),
         IDS["factura"]: (str(bill_attrs.get("total", "unknown")), bill_attrs),
+        IDS["ultima_factura"]: (
+            "98.10",
+            {
+                "facturas": [
+                    {"desde": "2026-10-21", "hasta": "2026-12-16", "dias": 56, "m3": 136, "kwh": 1403,
+                     "estimado": 97.5, "importe": 98.1, "diferencia": 0.6, "coste_dia": 1.75},
+                    {"desde": "2026-08-24", "hasta": "2026-10-21", "dias": 58, "m3": 37, "kwh": 382,
+                     "estimado": 41.77, "importe": None, "diferencia": None, "coste_dia": 0.72},
+                ]
+            },
+        ),
     }
     return states
 
@@ -200,3 +211,20 @@ class PanelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_bill_history_table(self):
+        env = _env(_states(self.bill.as_attributes()))
+        tpl = next(t for t in _templates(self.config) if "facturas" in t)
+        out = env.from_string(tpl).render()
+        self.assertIn("| 21/10/2026 – 16/12/2026 | 56 | 136 | 1403 | 97,50 € | **98,10 €** |", out)
+        self.assertIn("| 24/08/2026 – 21/10/2026 | 58 | 37 | 382 | 41,77 € | — |", out)
+        self.assertIn("| **Total 2 facturas** | **114** | **173** | **1785** | | **139,87 €** |", out)
+        self.assertIn("Media: **1,23 €/día**", out)
+        self.assertIn("desvío de la estimación: 0,60 € en 1 factura", out)
+
+    def test_bill_history_empty(self):
+        states = _states(self.bill.as_attributes())
+        states[IDS["ultima_factura"]] = ("unknown", {})
+        tpl = next(t for t in _templates(self.config) if "facturas" in t)
+        self.assertIn("Aún no has cerrado ninguna factura", _env(states).from_string(tpl).render())

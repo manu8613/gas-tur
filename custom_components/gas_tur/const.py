@@ -48,6 +48,7 @@ MAX_FLOW: Final = 40.0  # m³/h, above any domestic meter (G4 = 6 m³/h)
 STORAGE_VERSION: Final = 1
 DAILY_DAYS: Final = 30  # days in the per-day table
 MONTHLY_MONTHS: Final = 12  # months in the per-month table
+BILL_BACKFILL_DAYS: Final = 60  # recorder history looked at to recover closed bills
 
 DASHBOARD_URL: Final = "gas-tur"
 
@@ -65,6 +66,8 @@ SERVICE_SET_READING: Final = "ajustar_lectura"
 SERVICE_SET_PRICE: Final = "establecer_precio"
 SERVICE_REFRESH_PRICES: Final = "actualizar_precios"
 SERVICE_CREATE_DASHBOARD: Final = "crear_panel"
+SERVICE_ADD_BILL: Final = "registrar_factura"
+SERVICE_REMOVE_BILL: Final = "borrar_factura"
 
 ATTR_CONFIG_ENTRY: Final = "config_entry_id"
 ATTR_DATE: Final = "fecha"
@@ -72,3 +75,8 @@ ATTR_READING: Final = "lectura"
 ATTR_FACTOR: Final = "factor_conversion"
 ATTR_FIXED: Final = "termino_fijo"
 ATTR_VARIABLE: Final = "termino_variable"
+ATTR_AMOUNT: Final = "importe"
+ATTR_START: Final = "desde"
+ATTR_END: Final = "hasta"
+ATTR_START_READING: Final = "lectura_desde"
+ATTR_END_READING: Final = "lectura_hasta"

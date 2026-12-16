@@ -48,6 +48,7 @@ from .const import (
     DOMAIN,
     EDGE_OFF_ON,
     FLOW_TIMEOUT,
+    BILL_BACKFILL_DAYS,
     KEY_BILL_DATE,
     KEY_BILL_READING,
     KEY_FACTOR,
@@ -61,10 +62,12 @@ from .const import (
     TARIFF_URLS,
     TICK,
 )
+from . import bills as bill_log
 from .tariff import (
     Bill,
     PricePeriod,
     add_price,
+    bill_history_rows,
     compute_bill,
     daily_rows,
     derive_ieh,
@@ -112,6 +115,9 @@ class GasTurManager(DataUpdateCoordinator[None]):
         self.settings: dict[str, Any] = {}
         self.daily: list[dict[str, Any]] = []
         self.monthly: list[dict[str, Any]] = []
+        self.bills: list[dict[str, Any]] = []
+        self._bill_pending: tuple[date, float, datetime] | None = None
+        self._bills_backfill = False
 
     # ------------------------------------------------------------------ options
     def _opt(self, key: str, default: Any) -> Any:
@@ -172,6 +178,9 @@ class GasTurManager(DataUpdateCoordinator[None]):
             self.price_checked = dt_util.parse_datetime(checked)
         self.price_error = data.get("price_error")
         self.settings = data["settings"]
+        self.bills = list(data.get("bills", []))
+        # Installed before the history existed: rebuild it from the recorder once.
+        self._bills_backfill = "bills" not in data
 
     def _data_to_save(self) -> dict[str, Any]:
         return {
@@ -185,6 +194,7 @@ class GasTurManager(DataUpdateCoordinator[None]):
             "price_checked": self.price_checked.isoformat() if self.price_checked else None,
             "price_error": self.price_error,
             "settings": self.settings,
+            "bills": self.bills,
         }
 
     @callback
@@ -439,7 +449,138 @@ class GasTurManager(DataUpdateCoordinator[None]):
     # ---------------------------------------------------------------- settings
     @callback
     def async_set_setting(self, key: str, value: Any) -> None:
+        if key == KEY_BILL_DATE:
+            self._change_bill(date.fromisoformat(value), self.bill_reading)
+            return
+        if key == KEY_BILL_READING:
+            self._change_bill(self.bill_date, float(value))
+            return
+        if key == KEY_FACTOR:
+            self.bills = bill_log.apply_factor(
+                self.bills, bill_date=self.bill_date, factor=float(value), now=dt_util.utcnow()
+            )
         self.settings[key] = value
+        self._save()
+        self.async_update_listeners()
+
+    @callback
+    def _change_bill(
+        self, new_date: date, new_reading: float, *, amount: float | None = None, when: datetime | None = None
+    ) -> None:
+        """Move the start of the bill and keep the history of closed bills."""
+        now = when or dt_util.utcnow()
+        old_date, old_reading = self.bill_date, self.bill_reading
+        if new_date == old_date and new_reading == old_reading and amount is None:
+            return
+        self.bills = bill_log.apply_change(
+            self.bills,
+            old_date=old_date,
+            old_reading=old_reading,
+            new_date=new_date,
+            new_reading=new_reading,
+            factor=self.factor,
+            now=now,
+            pending=self._bill_pending,
+            amount=amount,
+        )
+        if new_date == old_date:
+            # Reading first, date afterwards: remember where the period started.
+            pending = self._bill_pending
+            if pending is None or pending[0] != old_date or now - pending[2] > bill_log.EDIT_WINDOW:
+                self._bill_pending = (old_date, old_reading, now)
+        else:
+            self._bill_pending = None
+        self.settings[KEY_BILL_DATE] = new_date.isoformat()
+        self.settings[KEY_BILL_READING] = float(new_reading)
+        self._save()
+        self.async_update_listeners()
+
+    @callback
+    def async_add_bill(
+        self,
+        start: date,
+        end: date,
+        start_reading: float,
+        end_reading: float,
+        factor: float | None,
+        amount: float | None,
+    ) -> None:
+        """Add or replace a closed bill by hand (older bills, real amounts)."""
+        self.bills = bill_log.upsert(
+            self.bills,
+            {
+                "desde": start.isoformat(),
+                "hasta": end.isoformat(),
+                "lectura_desde": float(start_reading),
+                "lectura_hasta": float(end_reading),
+                "factor": float(factor if factor is not None else self.factor),
+                "importe": float(amount) if amount is not None else None,
+                "cerrada": None,
+            },
+        )
+        self._save()
+        self.async_update_listeners()
+
+    @callback
+    def async_remove_bill(self, end: date) -> bool:
+        self.bills, removed = bill_log.remove(self.bills, end)
+        if removed:
+            self._save()
+            self.async_update_listeners()
+        return removed
+
+    async def async_backfill_bills(self, _hass: HomeAssistant | None = None) -> None:
+        """Rebuild the closed bills from the recorder history of the bill entities.
+
+        Runs once, the first time a version with the history starts, so a bill
+        closed before updating (while the recorder still keeps it) is not lost.
+        """
+        if not self._bills_backfill:
+            return
+        self._bills_backfill = False
+        if "recorder" not in self.hass.config.components:
+            self._save()
+            return
+        registry = er.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        ids = {
+            kind: registry.async_get_entity_id(platform, DOMAIN, f"{entry_id}_{key}")
+            for kind, platform, key in (
+                ("date", "date", "fecha_factura"),
+                ("reading", "number", "lectura_factura"),
+                ("factor", "number", "factor_conversion"),
+            )
+        }
+        if ids["date"] is None or ids["reading"] is None:
+            self._save()
+            return
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.history import state_changes_during_period
+
+        start = dt_util.utcnow() - timedelta(days=BILL_BACKFILL_DAYS)
+        events: list[tuple[datetime, str, str]] = []
+        try:
+            for kind, entity_id in ids.items():
+                if entity_id is None:
+                    continue
+                result = await get_instance(self.hass).async_add_executor_job(
+                    state_changes_during_period, self.hass, start, None, entity_id
+                )
+                events.extend(
+                    (state.last_changed, kind, state.state) for state in result.get(entity_id, [])
+                )
+        except Exception as err:  # noqa: BLE001 - the history is optional
+            _LOGGER.debug("No se pudo leer el historial de la factura: %s", err)
+            self._save()
+            return
+        records = replay_bill_history(events, self.factor)
+        if records:
+            known = {r["hasta"] for r in self.bills}
+            self.bills = sorted(
+                [*self.bills, *(r for r in records if r["hasta"] not in known)],
+                key=lambda r: r["hasta"],
+            )
+            _LOGGER.info("Recuperadas %d facturas cerradas del historial", len(records))
         self._save()
         self.async_update_listeners()
 
@@ -455,11 +596,17 @@ class GasTurManager(DataUpdateCoordinator[None]):
         self.async_update_listeners()
 
     @callback
-    def async_new_bill(self, bill_date: date, reading: float, factor: float | None) -> None:
-        self.settings[KEY_BILL_DATE] = bill_date.isoformat()
-        self.settings[KEY_BILL_READING] = float(reading)
+    def async_new_bill(
+        self, bill_date: date, reading: float, factor: float | None, amount: float | None = None
+    ) -> None:
+        """Close the bill: its reading starts the next one and goes to the history.
+
+        ``factor`` and ``amount`` are the ones printed on the bill being closed.
+        """
         if factor is not None:
             self.settings[KEY_FACTOR] = float(factor)
+        self._bill_pending = None
+        self._change_bill(bill_date, float(reading), amount=amount)
         self._save()
         self.async_update_listeners()
 
@@ -529,6 +676,19 @@ class GasTurManager(DataUpdateCoordinator[None]):
         return money(self.m3_month * self.price_m3 + self.fixed_day * dt_util.now().day)
 
     @property
+    def bill_history(self) -> list[dict[str, Any]]:
+        return bill_history_rows(
+            self.bills, self.prices, ieh=self.ieh, rental_day=self.rental, vat=self.vat
+        )
+
+    @property
+    def last_bill_amount(self) -> float | None:
+        if not (rows := self.bill_history):
+            return None
+        last = rows[0]
+        return last["importe"] if last["importe"] is not None else last["estimado"]
+
+    @property
     def bill(self) -> Bill | None:
         if not self.prices:
             return None
@@ -544,3 +704,50 @@ class GasTurManager(DataUpdateCoordinator[None]):
             vat=self.vat,
             period_days=self.period_days,
         )
+
+
+def replay_bill_history(events: list[tuple[datetime, str, str]], factor: float) -> list[dict[str, Any]]:
+    """Closed bills from the state changes of the bill date, reading and factor.
+
+    ``events`` are (when, "date" | "reading" | "factor", state). The first known
+    value of each entity is the starting point; every later change is applied
+    in order with the same rules as a live edit.
+    """
+    current: dict[str, Any] = {}
+    records: list[dict[str, Any]] = []
+    pending: tuple[date, float, datetime] | None = None
+    for when, kind, raw in sorted(events, key=lambda e: e[0]):
+        try:
+            value: Any = date.fromisoformat(raw) if kind == "date" else float(raw)
+        except (TypeError, ValueError):
+            continue  # unknown / unavailable
+        if kind == "factor":
+            if "date" in current:
+                records = bill_log.apply_factor(records, bill_date=current["date"], factor=value, now=when)
+            current["factor"] = value
+            continue
+        if "date" not in current or "reading" not in current:
+            current[kind] = value
+            continue
+        old_date, old_reading = current["date"], current["reading"]
+        new_date = value if kind == "date" else old_date
+        new_reading = value if kind == "reading" else old_reading
+        if new_date == old_date and new_reading == old_reading:
+            continue
+        records = bill_log.apply_change(
+            records,
+            old_date=old_date,
+            old_reading=old_reading,
+            new_date=new_date,
+            new_reading=new_reading,
+            factor=current.get("factor", factor),
+            now=when,
+            pending=pending,
+        )
+        if new_date == old_date:
+            if pending is None or pending[0] != old_date or when - pending[2] > bill_log.EDIT_WINDOW:
+                pending = (old_date, old_reading, when)
+        else:
+            pending = None
+        current["date"], current["reading"] = new_date, new_reading
+    return records
